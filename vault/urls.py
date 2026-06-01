@@ -15,6 +15,8 @@ admin.site.site_title = "Admin Portal"
 
 accounts_urlpatterns = [
     path("v1/", include("apps.accounts.urls")),
+    path("v1/", include("apps.config_manager.urls")),
+    path("v1/", include("apps.notifications.urls")),
 ]
 
 urlpatterns = [

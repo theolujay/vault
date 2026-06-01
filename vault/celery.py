@@ -6,7 +6,7 @@ from django.apps import apps
 
 warnings.filterwarnings("ignore", category=UserWarning, module="pycparser")
 
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings.prod")
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "vault.settings.base")
 
 app = Celery("vault")
 

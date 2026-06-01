@@ -1,11 +1,11 @@
 ---
 x-sec: &sec
-  cap_drop:
-    - ALL
   cap_add:
     - CHOWN
     - SETGID
     - SETUID
+  cap_drop:
+    - ALL
 
 x-base: &base
   build:
@@ -14,13 +14,8 @@ x-base: &base
     args:
       - INSTALL_DEV=true
   depends_on:
-      - vault_db
-      - vault_redis
-      - vault_db_migrate
-  image: vmlc-backend:dev
-  volumes:
-    - vault_media_dev:/app/media
-    - vault_static_dev:/app/staticfiles
+    - db
+    - redis
   develop:
     watch:
       - action: sync
@@ -30,16 +25,13 @@ x-base: &base
         path: ./uv.lock
       - action: rebuild
         path: ./pyproject.toml
-
-  environment:
-    - UV_NO_DEV=0
-  env_file: .env
-  networks:
-    - vault_net_dev
   dns:
     - 8.8.8.8
     - 8.8.4.4
-  <<: *sec
+  env_file: .env
+  environment:
+    - UV_NO_DEV=0
+  image: vault:dev
   logging:
     driver: "local"
     options:
@@ -47,50 +39,91 @@ x-base: &base
       max-buffer-size: "4m"
       max-size: "10m"
       max-file: "3"
+  networks:
+    - vault_net_dev
+  volumes:
+    - vault_media_dev:/app/media
+    - vault_static_dev:/app/staticfiles
+  <<: *sec
 
 services:
+  celery_beat:
+    <<: *base
+    command:
+      - celery
+      - -A
+      - vault
+      - beat
+      - -l
+      - warning
+      - --scheduler
+      - django_celery_beat.schedulers:DatabaseScheduler
+    container_name: vault_celery_beat
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+          cpus: '0.2'
+        reservations:
+          memory: 50M
+          cpus: '0.1'
+    entrypoint: "./scripts/entrypoint.sh"
+
+  celery_worker:
+    <<: *base
+    command:
+      - celery
+      - -A
+      - vault
+      - worker
+      - -l
+      - warning
+      - --concurrency=2
+      - --max-tasks-per-child=100
+      - --soft-time-limit=300
+      - --time-limit=600
+      - -Q
+      - default,withdrawals,notifications,reconciliation
+    container_name: vault_celery_worker
+    deploy:
+      resources:
+        limits:
+          memory: 768M
+          cpus: '0.3'
+        reservations:
+          memory: 512M
+          cpus: '0.15'
+    entrypoint: "./scripts/entrypoint.sh"
+    healthcheck:
+      test: ["CMD", "celery", "-A", "vault", "inspect", "ping"]
+      interval: 20s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
   db:
-    image: postgres:18.4-bookworm
     container_name: vault_db
-    ports:
-      - "5432:5432"
-    volumes:
-      - vault_db_dev:/var/lib/postgresql/data
-      - ./docker/postgresql/init:/docker-entrypoint-initdb.d:ro
-    restart: unless-stopped
+    env_file: .env
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 10s
       timeout: 5s
       retries: 5
       start_period: 30s
-    env_file: .env
+    image: postgres:18.4-bookworm
     networks:
       - vault_net_dev
-
-  redis:
-    image: redis:8.8.0
-    container_name: vault_redis
     ports:
-      - "6379:6379"
-    volumes:
-      - vault_redis_dev:/data
+      - "5432:5432"
     restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-    networks:
-      - dev
+    volumes:
+      - vault_db_dev:/var/lib/postgresql/data
+      - ./docker/postgresql/init:/docker-entrypoint-initdb.d:ro
+
   db-migrate:
     <<: *base
-    container_name: vault_db_migrate
-    entrypoint: ""
     command: ["./scripts/runmigrations.sh"]
-    depends_on:
-      - db
-      - redis
+    container_name: vault_db_migrate
     deploy:
       mode: replicated-job
       replicas: 1
@@ -99,21 +132,31 @@ services:
         delay: 10s
         max_attempts: 3
         window: 120s
+    depends_on:
+      - db
+      - redis
+    entrypoint: ""
+
+  redis:
+    container_name: vault_redis
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    image: redis:8.8.0
+    networks:
+      - vault_net_dev
+    ports:
+      - "6379:6379"
+    restart: unless-stopped
+    volumes:
+      - vault_redis_dev:/data
 
   vault:
     <<: *base
-    container_name: vault
-    entrypoint: "./scripts/entrypoint.sh"
     command: uvicorn vault.asgi:application --host 0.0.0.0 --port 8000 --lifespan off --reload --no-access-log
-    ports:
-      - "8000:8000"
-    restart: unless-stopped
-    healthcheck:
-      test: ["CMD", "sh", "-c", "curl -f http://localhost:8000/v1/healthcheck/ --max-time 10 || exit 1"]
-      interval: 60s
-      timeout: 15s
-      retries: 3
-      start_period: 90s
+    container_name: vault
     deploy:
       resources:
         limits:
@@ -127,79 +170,23 @@ services:
         delay: 5s
         max_attempts: 3
         window: 120s
-
-  celery_worker:
-    <<: *base
-    container_name: vault_celery_worker
     entrypoint: "./scripts/entrypoint.sh"
-    command:
-      - celery
-      - -A
-      - vault
-      - worker
-      - -l
-      - warning
-      - --concurrency=2
-      - --max-tasks-per-child=100
-      - --time-limit=300
-      - -Q
-      - default,emails,comms,scoring,files,reports,cache
-    environment:
-      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=dev,service.instance.id=celery_worker
     healthcheck:
-      test: ["CMD", "celery", "-A", "vault", "inspect", "ping"]
-      interval: 20s
-      timeout: 10s
+      test: ["CMD", "sh", "-c", "curl -f http://localhost:8000/v1/health/ --max-time 10 || exit 1"]
+      interval: 60s
+      timeout: 15s
       retries: 3
-      start_period: 30s
-    deploy:
-      resources:
-        limits:
-          memory: 768M
-          cpus: '0.3'
-        reservations:
-          memory: 512M
-          cpus: '0.15'
-
-
-  celery_beat:
-    <<: *base
-    container_name: vault_celery_beat
-    entrypoint: "./scripts/entrypoint.sh"
-    command:
-      - celery
-      - -A
-      - vault
-      - beat
-      - -l
-      - warning
-      - --scheduler
-      - django_celery_beat.schedulers:DatabaseScheduler
-    deploy:
-      resources:
-        limits:
-          memory: 256M
-          cpus: '0.2'
-        reservations:
-          memory: 50M
-          cpus: '0.1'
-
-#   flower:
-#     <<: *base
-#     container_name: vault_flower
-#     command: celery -A vault flower --port=5555
-#     ports:
-#       - "5555:5555"
-#     depends_on:
-#       - redis
+      start_period: 90s
+    ports:
+      - "8000:8000"
+    restart: unless-stopped
 
 volumes:
   vault_db_dev:
-  vault_redis_dev:
   vault_media_dev:
+  vault_redis_dev:
   vault_static_dev:
 
 networks:
-  dev:
-    # external: true
-    name: ${COMPOSE_PROJECT_NAME}_dev
+  vault_net_dev:
+    name: vault_dev

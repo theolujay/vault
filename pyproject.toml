@@ -1,0 +1,32 @@
+[project]
+name = "vault"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.14"
+dependencies = [
+    "celery>=5.6.3",
+    "django>=6.0.5",
+    "django-celery-beat>=2.9.0",
+    "djangorestframework>=3.17.1",
+    "djangorestframework-simplejwt>=5.5.1",
+    "embedpy>=2.2.0",
+    "psycopg[binary]>=3.3.4",
+    "redis>=8.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "black>=26.5.1",
+    "coverage>=7.14.1",
+    "django-debug-toolbar>=6.3.0",
+    "django-extensions>=4.1",
+    "isort>=8.0.1",
+    "moto>=5.2.1",
+    "mypy>=2.1.0",
+    "pylint-django>=2.7.0",
+    "responses>=0.26.1",
+    "ruff>=0.15.15",
+    "vulture>=2.16",
+    "yamllint>=1.38.0",
+]

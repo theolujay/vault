@@ -371,7 +371,7 @@ scope, not an MVP assumption.
 
 ```text
 .
-├── config/                     Django project bootstrap
+├── vault/                      Django project bootstrap
 │   ├── settings/               Environment-specific settings
 │   ├── celery.py               Celery app, task routing, beat schedule
 │   └── urls.py                 API route registration
